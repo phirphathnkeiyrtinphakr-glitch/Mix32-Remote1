@@ -1,0 +1,259 @@
+package com.mixer.remote
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+class MainActivity : ComponentActivity() {
+    private val oscEngine = OscEngine()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            MixerApp(oscEngine)
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        oscEngine.disconnect()
+    }
+}
+
+@Composable
+fun MixerApp(oscEngine: OscEngine) {
+    var ipAddress by remember { mutableStateOf("192.168.1.100") }
+    var isConnected by remember { mutableStateOf(false) }
+    var isDemoMode by remember { mutableStateOf(true) }
+    var currentBank by remember { mutableIntStateOf(0) }
+
+    val faderValues = remember { mutableStateListOf(*Array(32) { 0.75f }) }
+    val muteStates = remember { mutableStateListOf(*Array(32) { false }) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF121212))
+            .padding(8.dp)
+    ) {
+        // แถบควบคุมด้านบน
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .background(Color(0xFF1E1E1E), RoundedCornerShape(8.dp))
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("MIX32 REMOTE", color = Color(0xFF00E5FF), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Spacer(modifier = Modifier.width(10.dp))
+                OutlinedTextField(
+                    value = ipAddress,
+                    onValueChange = { ipAddress = it },
+                    singleLine = true,
+                    modifier = Modifier.width(145.dp).height(44.dp),
+                    textStyle = LocalTextStyle.current.copy(color = Color.White, fontSize = 12.sp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        if (isConnected) {
+                            oscEngine.disconnect()
+                            isConnected = false
+                        } else {
+                            isDemoMode = false
+                            oscEngine.connect(ipAddress) { status -> isConnected = status }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isConnected) Color(0xFF2E7D32) else Color(0xFF0277BD)
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Text(if (isConnected) "เชื่อมต่อแล้ว" else "เชื่อมต่อ", fontSize = 12.sp)
+                }
+            }
+
+            // ปุ่มเลือกหน้า Bank
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val banks = listOf("CH 1-8", "CH 9-16", "CH 17-24", "CH 25-32")
+                banks.forEachIndexed { index, title ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (currentBank == index) Color(0xFFFF9800) else Color(0xFF2C2C2C))
+                            .clickable { currentBank = index }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = title,
+                            color = if (currentBank == index) Color.Black else Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // แถบ Channel Strip 8 ช่อง
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val startCh = currentBank * 8
+            for (i in 0 until 8) {
+                val chIndex = startCh + i
+                ChannelStrip(
+                    channelNumber = chIndex + 1,
+                    faderValue = faderValues[chIndex],
+                    isMuted = muteStates[chIndex],
+                    onFaderChange = { newVal ->
+                        faderValues[chIndex] = newVal
+                        if (!isDemoMode) oscEngine.setFader(chIndex + 1, newVal)
+                    },
+                    onMuteToggle = {
+                        val newMute = !muteStates[chIndex]
+                        muteStates[chIndex] = newMute
+                        if (!isDemoMode) oscEngine.setMute(chIndex + 1, newMute)
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ChannelStrip(
+    channelNumber: Int,
+    faderValue: Float,
+    isMuted: Boolean,
+    onFaderChange: (Float) -> Unit,
+    onMuteToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val currentVal by rememberUpdatedState(faderValue)
+
+    Column(
+        modifier = modifier
+            .fillMaxHeight()
+            .background(Color(0xFF1A1A1A), RoundedCornerShape(8.dp))
+            .border(1.dp, Color(0xFF333333), RoundedCornerShape(8.dp))
+            .padding(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0xFF006064), RoundedCornerShape(4.dp))
+                .padding(vertical = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = String.format("CH %02d", channelNumber),
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp
+            )
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(32.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(if (isMuted) Color(0xFFD32F2F) else Color(0xFF333333))
+                .clickable { onMuteToggle() },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "MUTE",
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Text(
+            text = "${(faderValue * 100).toInt()}%",
+            color = Color(0xFF00E676),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium
+        )
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .width(44.dp)
+                .background(Color(0xFF0D0D0D), RoundedCornerShape(6.dp))
+                .pointerInput(channelNumber) {
+                    detectVerticalDragGestures { change, dragAmount ->
+                        change.consume()
+                        val heightPx = size.height.toFloat()
+                        if (heightPx > 0) {
+                            val delta = -dragAmount / heightPx
+                            onFaderChange((currentVal + delta).coerceIn(0f, 1f))
+                        }
+                    }
+                },
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            val trackHeight = maxHeight
+            val thumbHeight = 36.dp
+            val usableHeight = trackHeight - thumbHeight
+            val offset = usableHeight * faderValue
+
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .padding(vertical = 12.dp)
+                    .background(Color(0xFF424242))
+            )
+
+            Box(
+                modifier = Modifier
+                    .offset(y = -offset)
+                    .width(38.dp)
+                    .height(thumbHeight)
+                    .background(Color(0xFFE0E0E0), RoundedCornerShape(4.dp))
+                    .border(1.dp, Color.Black, RoundedCornerShape(4.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(Color.Red)
+                )
+            }
+        }
+    }
+}
